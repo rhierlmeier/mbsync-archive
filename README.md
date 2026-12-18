@@ -16,11 +16,13 @@ snapshot and that Dovecot-based servers can read directly or `mbsync` /
 - **Mirror, not append.** Messages and empty folders deleted on the server
   are removed from the archive. Keep history in the backup of the archive
   directory (for example restic snapshots).
-- **Guard.** Before each run a dry run counts the messages that would be
-  expunged locally. If that exceeds `ARCHIVE_MAX_EXPUNGE_PERCENT` of the
-  archive (and `ARCHIVE_MAX_EXPUNGE_MIN` messages), the account is skipped
-  and `mbsync_archive_guard_tripped` is set. This protects against mirroring
-  an empty or rebuilt server.
+- **Guard.** Each run first syncs without expunging, so messages gone on
+  the server are only flagged `T` in the archive. If they exceed
+  `ARCHIVE_MAX_EXPUNGE_PERCENT` of the archive (and
+  `ARCHIVE_MAX_EXPUNGE_MIN` messages), the expunge is skipped and
+  `mbsync_archive_guard_tripped` is set; the files stay. This protects
+  against mirroring an empty or rebuilt server. (`mbsync --dry-run` cannot
+  do this: it aborts when a server folder does not exist locally yet.)
 - **Layout.** `ARCHIVE_ROOT/<user>/` is a Maildir++ (INBOX at the root,
   folders as `.Folder.Sub`). mbsync's sync state lives in
   `ARCHIVE_ROOT/.mbsync-state/` and must be kept with the mail.

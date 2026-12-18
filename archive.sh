@@ -13,11 +13,13 @@
 # so the archive is a mirror, not an ever-growing store. History is the job
 # of whatever backs up ARCHIVE_ROOT (e.g. restic snapshots).
 #
-# Safety net against mirroring an empty or rebuilt server: before each run,
-# a dry run counts the messages mbsync would expunge locally. If that is
-# more than ARCHIVE_MAX_EXPUNGE_PERCENT of the archived messages (and more
-# than ARCHIVE_MAX_EXPUNGE_MIN), the account is skipped and
-# mbsync_archive_guard_tripped is set to 1.
+# Safety net against mirroring an empty or rebuilt server: each run first
+# syncs without expunging, so messages gone on the server are only flagged
+# T (trashed) in the archive. If more than ARCHIVE_MAX_EXPUNGE_PERCENT of
+# the archived messages (and more than ARCHIVE_MAX_EXPUNGE_MIN) are flagged,
+# the expunge is skipped and mbsync_archive_guard_tripped is set to 1. The
+# files stay until the cause is cleared. (mbsync --dry-run would be the
+# obvious tool, but it aborts as soon as a server folder is missing locally.)
 #
 # Configuration (environment):
 #   IMAP_HOST                    required; must match the server certificate
@@ -87,7 +89,7 @@ valid_user() {
 
 # --- mbsync configuration -------------------------------------------------------
 
-# write_config <rcfile> <user> <maildir> <passfile> pull|restore
+# write_config <rcfile> <user> <maildir> <passfile> mark|pull|restore
 write_config() {
   local rc="$1" user="$2" maildir="$3" pass="$4" mode="$5"
   {
@@ -113,13 +115,17 @@ write_config() {
     echo "Far :far:"
     echo "Near :near:"
     echo "Patterns *"
-    if [ "${mode}" = pull ]; then
+    if [ "${mode}" = mark ] || [ "${mode}" = pull ]; then
       # Pull only: new messages, flag changes and deletions travel from the
-      # server to the archive, never back.
+      # server to the archive, never back. "mark" leaves deletions as T
+      # flags for the guard; "pull" then expunges them and drops folders
+      # that are gone and empty.
       echo "Sync Pull"
       echo "Create Near"
-      echo "Remove Near"
-      echo "Expunge Near"
+      if [ "${mode}" = pull ]; then
+        echo "Remove Near"
+        echo "Expunge Near"
+      fi
       echo "CopyArrivalDate yes"
       echo "SyncState ${STATE_DIR}/${user}/"
     else
@@ -207,28 +213,29 @@ start_metrics_server() {
 
 # --- mirror -------------------------------------------------------------------------
 
-# Expunges a dry run would perform on the near side, read from mbsync's
-# summary line "Near: +N *N #N -N" (-N = messages to expunge).
-dry_run_expunges() {
-  local rc="$1" out
-  out="$(mbsync -y -c "${rc}" archive 2>&1)" || { printf '%s\n' "${out}" >&2; return 1; }
-  printf '%s\n' "${out}" | sed -n 's/.*Near: +[0-9]* \*[0-9]* #[0-9]* -\([0-9]*\).*/\1/p' | tail -1
+# Messages flagged T (trashed) in the archive, i.e. what "Expunge Near"
+# would delete. Maildir flags follow ":2," in the file name.
+count_trashed() {
+  local maildir="$1"
+  find "${maildir}" -type f -path '*/cur/*' -name '*:2,*T*' | wc -l
 }
 
 mirror_account() {
   local user="$1" maildir="${ARCHIVE_ROOT}/$1" dir="${WORK_DIR}/$1"
-  local rc="${dir}/mbsyncrc" pass="${dir}/pass" before expunges limit
+  local rc="${dir}/mbsyncrc" rc_mark="${dir}/mbsyncrc-mark" pass="${dir}/pass"
+  local before expunges limit
   valid_user "${user}" || { err "invalid account name '${user}'"; return 1; }
   mkdir -p "${dir}" "${maildir}" "${STATE_DIR}/${user}"
   write_password "${user}" "${pass}" || return 1
+  write_config "${rc_mark}" "${user}" "${maildir}" "${pass}" mark
   write_config "${rc}" "${user}" "${maildir}" "${pass}" pull
 
-  before="$(count_messages "${maildir}")"
-  expunges="$(dry_run_expunges "${rc}")" || { err "${user}: dry run failed"; return 1; }
-  if [ -z "${expunges}" ]; then
-    err "${user}: could not read the expunge count from the dry run"
+  if ! mbsync -q -c "${rc_mark}" archive; then
+    err "${user}: mbsync failed"
     return 1
   fi
+  before="$(count_messages "${maildir}")"
+  expunges="$(count_trashed "${maildir}")"
   limit=$(( before * ARCHIVE_MAX_EXPUNGE_PERCENT / 100 ))
   if [ "${expunges}" -gt "${ARCHIVE_MAX_EXPUNGE_MIN}" ] && [ "${expunges}" -gt "${limit}" ]; then
     err "${user}: would expunge ${expunges} of ${before} archived messages; skipped (guard)"
@@ -237,7 +244,7 @@ mirror_account() {
   fi
   M_GUARD[$user]=0
 
-  if ! mbsync -c "${rc}" archive; then
+  if ! mbsync -q -c "${rc}" archive; then
     err "${user}: mbsync failed"
     return 1
   fi

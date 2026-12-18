@@ -71,7 +71,7 @@ printf '# test account\n%s %s\n' "${USER_NAME}" "${PASS}" > "${WORK}/accounts"
 chmod 0644 "${WORK}/accounts"
 
 run() {  # run <archive args...>
-  docker run --rm --network host \
+  docker run --rm --network host --user "$(id -u):$(id -g)" \
     -e IMAP_HOST=127.0.0.1 -e IMAP_PORT="${PORT}" -e IMAP_TLS=None \
     -e ARCHIVE_MAX_EXPUNGE_MIN=1 \
     -v "${WORK}/accounts:/run/secrets/archive/accounts:ro" \
@@ -134,7 +134,7 @@ grep -q 'mbsync_archive_runs_total{user="alice",result="error"} 1' "${WORK}/metr
 pass "guard kept the archive when the server INBOX was emptied"
 
 # --- 5. loop + metrics endpoint ---------------------------------------------------
-docker run -d --name mbsync-archive-loop --network host \
+docker run -d --name mbsync-archive-loop --network host --user "$(id -u):$(id -g)" \
   -e IMAP_HOST=127.0.0.1 -e IMAP_PORT="${PORT}" -e IMAP_TLS=None \
   -e ARCHIVE_INITIAL_DELAY=3600 -e METRICS_PORT=19102 \
   -v "${WORK}/accounts:/run/secrets/archive/accounts:ro" -v "${A}:/archive" \
