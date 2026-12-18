@@ -125,9 +125,12 @@ write_config() {
     else
       # Restore: upload new messages and their flags, create missing
       # folders, never delete anything on the server. Separate, throw-away
-      # state so the mirror's own state is not touched.
+      # state so the mirror's own state is not touched. "Create Both"
+      # because servers come with folders (Drafts, Junk, Trash) the Maildir
+      # may lack; mbsync aborts on a box it cannot open on either side, so
+      # they are created as empty folders in the Maildir.
       echo "Sync PushNew PushFlags"
-      echo "Create Far"
+      echo "Create Both"
       echo "CopyArrivalDate yes"
       echo "SyncState ${WORK_DIR}/restore-${user}/"
     fi
