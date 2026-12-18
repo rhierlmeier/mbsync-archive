@@ -33,6 +33,9 @@ archive once                    # mirror once, non-zero exit on any failure
 archive restore <user> [dir]    # upload a Maildir (default ARCHIVE_ROOT/<user>)
 ```
 
+`restore` needs a writable Maildir: mbsync records UIDs in it
+(`.uidvalidity`, `,U=` in file names) even when it only uploads.
+
 Accounts come from `ACCOUNTS_FILE` (default
 `/run/secrets/archive/accounts`), one `<user> <password>` per line. Use
 dedicated, read-only-in-spirit app passwords where the server supports them.

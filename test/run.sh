@@ -64,7 +64,7 @@ F="${WORK}/fixture"
 for i in 1 2 3; do msg "${F}" "inbox${i}" "inbox ${i}" S; done
 msg "${F}/.Sent" sent1 "sent 1" S
 msg "${F}/.Archive.2026" arch1 "archived 1" FS
-chmod -R a+rX "${F}"
+chmod -R a+rwX "${F}"
 
 A="${WORK}/archive"; mkdir -p "${A}" "${WORK}/metrics"; chmod 0777 "${A}" "${WORK}/metrics"
 printf '# test account\n%s %s\n' "${USER_NAME}" "${PASS}" > "${WORK}/accounts"
@@ -75,7 +75,7 @@ run() {  # run <archive args...>
     -e IMAP_HOST=127.0.0.1 -e IMAP_PORT="${PORT}" -e IMAP_TLS=None \
     -e ARCHIVE_MAX_EXPUNGE_MIN=1 \
     -v "${WORK}/accounts:/run/secrets/archive/accounts:ro" \
-    -v "${A}:/archive" -v "${F}:/fixture:ro" -v "${WORK}/metrics:/tmp/metrics" \
+    -v "${A}:/archive" -v "${F}:/fixture" -v "${WORK}/metrics:/tmp/metrics" \
     "${IMAGE}" archive "$@"
 }
 count() { find "${A}/${USER_NAME}" -type f \( -path '*/cur/*' -o -path '*/new/*' \) | wc -l; }

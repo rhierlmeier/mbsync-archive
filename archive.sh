@@ -5,6 +5,8 @@
 #   archive loop                 mirror every ARCHIVE_INTERVAL seconds (default)
 #   archive once                 mirror once, exit non-zero if any account failed
 #   archive restore <user> [dir] upload a Maildir to <user> on the IMAP server
+#                                (the Maildir must be writable, mbsync records
+#                                UIDs in it)
 #
 # Mirroring is pull-only: the IMAP server is never modified. Messages and
 # empty folders that disappear on the server are removed from the archive,
