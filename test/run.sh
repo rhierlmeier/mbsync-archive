@@ -7,7 +7,8 @@
 # 2. mirror:  pull it back into an empty archive
 # 3. mirror:  server-side delete, new message and flag change reach the archive
 # 4. guard:   emptying the server INBOX must not empty the archive
-# 5. loop:    metrics endpoint answers
+# 5. hold:    a hold file pauses mirroring
+# 6. loop:    metrics endpoint answers
 set -euo pipefail
 
 IMAGE="${1:?usage: test/run.sh <image>}"
@@ -133,7 +134,14 @@ grep -q 'mbsync_archive_guard_tripped{user="alice"} 1' "${WORK}/metrics/metrics"
 grep -q 'mbsync_archive_runs_total{user="alice",result="error"} 1' "${WORK}/metrics/metrics" || fail "guard: error not counted"
 pass "guard kept the archive when the server INBOX was emptied"
 
-# --- 5. loop + metrics endpoint ---------------------------------------------------
+# --- 5. hold ----------------------------------------------------------------------
+touch "${A}/.hold"
+run once
+grep -q '^mbsync_archive_on_hold 1' "${WORK}/metrics/metrics" || fail "hold: metric not set"
+rm -f "${A}/.hold"
+pass "hold file pauses mirroring"
+
+# --- 6. loop + metrics endpoint ---------------------------------------------------
 docker run -d --name mbsync-archive-loop --network host --user "$(id -u):$(id -g)" \
   -e IMAP_HOST=127.0.0.1 -e IMAP_PORT="${PORT}" -e IMAP_TLS=None \
   -e ARCHIVE_INITIAL_DELAY=3600 -e METRICS_PORT=19102 \

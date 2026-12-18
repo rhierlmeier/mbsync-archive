@@ -79,6 +79,11 @@ matches. Push the archive with `archive restore <user>`, check the result,
 then move the old `ARCHIVE_ROOT/<user>/` and `ARCHIVE_ROOT/.mbsync-state/<user>/`
 aside and let the next mirror run pull a fresh copy.
 
+While `ARCHIVE_ROOT/.hold` exists, mirroring is paused
+(`mbsync_archive_on_hold 1`). Create it right after restoring the archive
+from backup, before the rebuilt server is reachable, and remove it when the
+restore is done.
+
 ## Tests
 
 `test/run.sh <image>` runs an end-to-end test against a throw-away Dovecot

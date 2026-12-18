@@ -36,6 +36,9 @@
 #   METRICS_PORT                 9102; 0 disables the HTTP endpoint
 #   METRICS_DIR                  /tmp/metrics (served as /metrics)
 #   STATE_DIR                    ARCHIVE_ROOT/.mbsync-state (must persist)
+#   HOLD_FILE                    ARCHIVE_ROOT/.hold; while it exists, mirroring
+#                                is paused (e.g. after restoring the archive,
+#                                until the mail is pushed back to the server)
 set -euo pipefail
 
 IMAP_PORT="${IMAP_PORT:-993}"
@@ -53,6 +56,7 @@ WORK_DIR="${WORK_DIR:-/tmp/mbsync-archive}"
 # Sync state must survive restarts and live next to the mail: without it
 # mbsync downloads everything again and the archive holds duplicates.
 STATE_DIR="${STATE_DIR:-${ARCHIVE_ROOT}/.mbsync-state}"
+HOLD_FILE="${HOLD_FILE:-${ARCHIVE_ROOT}/.hold}"
 START_TIME="$(date +%s)"
 
 log()  { echo "$(date -Is) INFO  $*"; }
@@ -159,6 +163,7 @@ archive_bytes() {
 # --- metrics ----------------------------------------------------------------------
 
 declare -A M_LAST_SUCCESS M_RUNS_OK M_RUNS_ERROR M_GUARD M_MESSAGES M_BYTES
+M_ON_HOLD=0
 
 metric_label() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 
@@ -178,6 +183,9 @@ write_metrics() {
     echo "# TYPE mbsync_archive_guard_tripped gauge"
     for u in "${!M_GUARD[@]}"; do l="$(metric_label "$u")"
       echo "mbsync_archive_guard_tripped{user=\"${l}\"} ${M_GUARD[$u]}"; done
+    echo "# HELP mbsync_archive_on_hold 1 while HOLD_FILE exists and mirroring is paused."
+    echo "# TYPE mbsync_archive_on_hold gauge"
+    echo "mbsync_archive_on_hold ${M_ON_HOLD}"
     echo "# HELP mbsync_archive_messages Messages in the archive after the last run."
     echo "# TYPE mbsync_archive_messages gauge"
     for u in "${!M_MESSAGES[@]}"; do l="$(metric_label "$u")"
@@ -255,6 +263,13 @@ mirror_account() {
 
 mirror_all() {
   local user failed=0
+  if [ -e "${HOLD_FILE}" ]; then
+    M_ON_HOLD=1
+    write_metrics
+    warn "${HOLD_FILE} exists, mirroring paused"
+    return 0
+  fi
+  M_ON_HOLD=0
   while read -r user; do
     if mirror_account "${user}"; then
       M_LAST_SUCCESS[$user]="$(date +%s)"
