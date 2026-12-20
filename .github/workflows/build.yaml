@@ -1,5 +1,15 @@
 name: Test, build and push image
 
+# Every push to main that builds the image becomes a release:
+#   - Version: last tag vX.Y.Z, patch +1. If a commit subject since the last
+#     tag contains "[minor]" or "[major]", minor or major is bumped instead.
+#     Without any tag, numbering starts at 1.0.0.
+#   - Image: ghcr.io/<repo>:<version> (plus :latest and :<sha>).
+#   - GitHub release v<version> listing the commit subjects since the last
+#     tag, so dependency bots can show a changelog in their update PRs.
+# The release is created only after the image is pushed, so there is never
+# a tag without an image.
+
 on:
   push:
     branches:
@@ -8,7 +18,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write  # create the release
   packages: write
 
 jobs:
@@ -17,6 +27,46 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Full history including tags: the next version is computed from it.
+          fetch-depth: 0
+
+      - name: Determine version
+        id: ver
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          # HEAD already carries a release tag (re-run via workflow_dispatch):
+          # rebuild the image only, no new release.
+          current=$(git tag --points-at HEAD --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | sed -n 1p)
+          if [ -n "$current" ]; then
+            echo "version=${current#v}" >> "$GITHUB_OUTPUT"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "HEAD is already $current, no new release"
+            exit 0
+          fi
+          last=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | sed -n 1p)
+          if [ -z "$last" ]; then
+            next=1.0.0
+            notes="First versioned release."
+          else
+            IFS=. read -r major minor patch <<<"${last#v}"
+            subjects=$(git log --no-merges --format=%s "$last..HEAD")
+            if grep -qF '[major]' <<<"$subjects"; then
+              next=$((major + 1)).0.0
+            elif grep -qF '[minor]' <<<"$subjects"; then
+              next=$major.$((minor + 1)).0
+            else
+              next=$major.$minor.$((patch + 1))
+            fi
+            notes=$(git log --no-merges --format='- %s' "$last..HEAD")
+            [ -n "$notes" ] || notes="No changes besides merge commits."
+          fi
+          echo "version=$next" >> "$GITHUB_OUTPUT"
+          echo "release=true" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$notes" > "$RUNNER_TEMP/release-notes.md"
+          echo "Next version: $next (last tag: ${last:-none})"
+          cat "$RUNNER_TEMP/release-notes.md"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -50,6 +100,19 @@ jobs:
           # Links the package to this repository.
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.ver.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
           tags: |
+            ghcr.io/${{ github.repository }}:${{ steps.ver.outputs.version }}
             ghcr.io/${{ github.repository }}:latest
             ghcr.io/${{ github.repository }}:${{ github.sha }}
+
+      - name: Create release
+        if: github.event_name != 'pull_request' && steps.ver.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          gh release create "v$VERSION" --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" --title "v$VERSION" \
+            --notes-file "$RUNNER_TEMP/release-notes.md"
